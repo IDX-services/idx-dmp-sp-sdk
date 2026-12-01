@@ -13,7 +13,7 @@ This SDK is designed to automatically add user audiences (targeting parameters) 
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [App configuration](#app-configuration)
-- [Integration with DataManagerProvider](#integration-with-datamanager-provider)
+- [Integration with DataManagerProvider](#integration-with-datamanagerprovider)
 - [Integration with DMPWebViewConnector](#integration-with-dmpwebviewconnector)
 - [Author](#author)
 - [Support](#support)
@@ -23,17 +23,29 @@ This SDK is designed to automatically add user audiences (targeting parameters) 
 
 To integrate this SDK into your project, you need:
 
-- Swift 5.7+
-- iOS 12.0+
+- Swift 5.10+
+- iOS 15.0+
 - Valid ProviderId from IDX
 
 ## Installation
 
-Use Swift Package Manager to add this repository as package
+Use Swift Package Manager to add this repository as a package:
+
+```
+https://github.com/IDX-services/idx-dmp-sp-sdk
+```
+
+Add the `DataManagerProvider` or the `DMPWebViewConnector` product to your app target. Both products contain the same module, so the code imports it under one name:
+
+```swift
+import IdxDmpSdk
+```
 
 ## App configuration
 
-Add these keys to your Info.plist file:
+The SDK does not show the tracking prompt. It reads the advertising identifier only when the user has already authorized tracking for your app. If your app asks for that permission (for example with `DeviceIdentifier.requestTrackingIfNeeded()`), add the `NSUserTrackingUsageDescription` key to your Info.plist file.
+
+The SDK uses the location only when the permission allows it. It asks for the permission itself only if your provider has opted in to that in the DMP settings; in that case add the `NSLocationWhenInUseUsageDescription` key.
 
 ```xml
 <key>NSUserTrackingUsageDescription</key>
@@ -51,13 +63,13 @@ The SDK initializes asynchronously. While you can wait for the completion callba
 
 Audiences are calculated based on Page View events, which you can send when needed (e.g., when a user opens a new article). You control what data to include in each event.
 
-The SDK returns an object containing the generated userId and collected audiences. To get targeted ads based on this data, set these parameters in your Google ad request.
+`getCustomAdTargeting` returns an object containing the user id and the collected audiences. To get targeted ads based on this data, set these parameters in your Google ad request.
 
 For integration testing:
 
 - Handle errors in SDK initialization and event callbacks
-- The object returned by `getCustomAdTargeting` should always contain data
-- The dxseg key may be empty if no audiences matched, but `userId` will always be populated
+- The object returned by `getCustomAdTargeting` always contains the keys `dxseg`, `dxu` and `permutive`
+- `dxseg` may be empty if no audiences matched. `dxu` and `permutive` hold the user id; they are empty until the SDK has received its first response from the backend (on the first launch, or after `resetState`)
 
 ```swift
 class ViewController: UIViewController {
@@ -68,8 +80,8 @@ class ViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        self.dmp = DataManagerProvider(providerId: "Your Provider ID goes here", appName: "My app name", appVersion: "1.0.0") {error in
-          // Complete callback
+        self.dmp = DataManagerProvider(providerId: "Your Provider ID goes here", appName: "My app name", appVersion: "1.0.0") { error in
+            // Complete callback
         }
     }
 
@@ -79,12 +91,12 @@ class ViewController: UIViewController {
         super.viewWillAppear(animated)
         
         let requestProps = EventRequestPropertiesStruct(
-            url: ("/examplePage"); // Replace with the specific page URL or identifier
-            title: ("Example Page Title"); // Replace with the specific page title
-            domain: ("your-domain.com"); // Replace with your domain
-            author: ("author"); // Replace with the author of the page
-            category: ("category"); // Replace with the category of the page
-            description: ("This is an example page."); // Replace with the description of the page
+            url: "/examplePage", // Replace with the specific page URL or identifier
+            title: "Example Page Title", // Replace with the specific page title
+            domain: "your-domain.com", // Replace with your domain
+            author: "author", // Replace with the author of the page
+            category: "category", // Replace with the category of the page
+            description: "This is an example page.", // Replace with the description of the page
             tags: ["tag1", "tag2", "tag3"] // Replace with the tags related to the page
         )
 
@@ -115,11 +127,11 @@ If your app uses `WebView` to display content but you want to request ads native
 - The userContentController from your `WKWebView` (which must have our web SDK installed)
 - Your app name and version
 
-The connector automatically listens to events from the web page and provides access to audiences calculated by the web SDK. Subsequent integration is identical to DataManagerProvider.
+The connector automatically listens to events from the web page and provides access to audiences calculated by the web SDK. Requesting ads is then the same as with `DataManagerProvider`.
 
 ```swift
 class ViewController: UIViewController {
-    var dmpWebViewConnector: DMPWebViewConnector?
+    var connector: DMPWebViewConnector?
     
     ...
 

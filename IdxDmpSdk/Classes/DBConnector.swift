@@ -24,7 +24,7 @@ final class DBConnector {
     private init() throws {
         StorageTransformer.register()
         
-        let modelURL = Bundle.module.url(forResource: "IdxDmpSdkStorage", withExtension: "momd")
+        let modelURL = SdkResources.url(forResource: "IdxDmpSdkStorage", withExtension: "momd")
         let container: NSPersistentContainer
 
         guard let model = modelURL.flatMap(NSManagedObjectModel.init) else {
@@ -32,7 +32,13 @@ final class DBConnector {
         }
 
         container = NSPersistentContainer(name: "IdxDmpSdkStorage", managedObjectModel: model)
-        container.loadPersistentStores(completionHandler: {(storeDescription, error) in })
+        var loadError: Error?
+        container.loadPersistentStores(completionHandler: {(_, error) in loadError = error })
+
+        if (loadError != nil || container.persistentStoreCoordinator.persistentStores.isEmpty) {
+            throw EDMPError.databaseConnectFailed
+        }
+
         storeContainer = container
     }
     

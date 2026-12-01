@@ -20,7 +20,7 @@ struct DefinitionStruct: Decodable {
     let defId: String
     let uuid: String
     let code: String
-    let revision: Int
+    let revision: Int?
     let type: EDefinitionType?
     let status: EDefinitionStatus
     let behaviours: [BehaviourStruct]
@@ -103,6 +103,17 @@ public struct SdkMetaDataStruct: Encodable {
     }
 }
 
+struct GeoGpsData: Encodable {
+    let latitude: Double
+    let longitude: Double
+}
+
+struct GeoRadius {
+    let latitude: Double
+    let longitude: Double
+    let radius: Int
+}
+
 public struct EventRequestStruct: Encodable {
     let event: EDMPEvent
     let userId: String
@@ -112,6 +123,7 @@ public struct EventRequestStruct: Encodable {
     let idfaType: String?
     let properties: EventRequestPropertiesStruct
     let srcMeta: SdkMetaDataStruct
+    let geoGps: GeoGpsData?
 }
 
 struct EnterAndExitDefinitionIds {
@@ -215,7 +227,7 @@ struct MonitoringConfigStruct: Decodable {
     let includeDatabase: Bool
     let includeLoggerState: Bool
     let includeLocalStorage: Bool
-    let sampling: Int?
+    let sampling: Double?
     let observedUserId: String?
 }
 
@@ -250,4 +262,116 @@ struct ProviderConfigStruct: Decodable {
     let pingFrequencySec: Int
     let providerMonitoring: MonitoringConfigStruct
     let providerSdk: ProviderActivationStruct?
+    let geoLocationEnabled: Bool
+    let geoLocationAskPermission: Bool
+}
+
+struct CurrentPageEventBehaviourConditionField: Decodable {
+    let path: String?
+    let type: ECurrentPageEventConditionFieldType?
+}
+
+struct CurrentPageEventBehaviourCondition: Decodable {
+    let values: [String]
+    let `operator`: ECurrentPageEventCondition
+    let field: CurrentPageEventBehaviourConditionField?
+}
+
+struct CurrentPageEventBehaviour: Decodable {
+    let ordinalNum: Int
+    let conditions: [CurrentPageEventBehaviourCondition]
+    let conditionsOperator: EBehaviourOperator?
+
+    private enum CodingKeys: String, CodingKey {
+        case ordinalNum, conditions, conditionsOperator
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ordinalNum = try container.decodeIfPresent(Int.self, forKey: .ordinalNum) ?? 0
+        conditions = try container.decodeIfPresent([CurrentPageEventBehaviourCondition].self, forKey: .conditions) ?? []
+        conditionsOperator = try container.decodeIfPresent(EBehaviourOperator.self, forKey: .conditionsOperator)
+    }
+}
+
+struct CurrentPageEventConfig: Decodable {
+    let code: String?
+    let currentRevision: Int?
+    let behaviours: [CurrentPageEventBehaviour]
+    let behaviourOperators: [EBehaviourOperator]
+
+    private enum CodingKeys: String, CodingKey {
+        case code, currentRevision, behaviours, behaviourOperators
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        code = try container.decodeIfPresent(String.self, forKey: .code)
+        currentRevision = try container.decodeIfPresent(Int.self, forKey: .currentRevision)
+        behaviours = try container.decodeIfPresent([CurrentPageEventBehaviour].self, forKey: .behaviours) ?? []
+        behaviourOperators = try container.decodeIfPresent([EBehaviourOperator].self, forKey: .behaviourOperators) ?? []
+    }
+}
+
+struct CurrentPageEventConfigResponse: Decodable {
+    let pageAudiences: [CurrentPageEventConfig]
+
+    private enum CodingKeys: String, CodingKey {
+        case pageAudiences
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pageAudiences = try container.decodeIfPresent([CurrentPageEventConfig].self, forKey: .pageAudiences) ?? []
+    }
+}
+
+struct TelemetryEventRequestStruct: Encodable {
+    let event: EDMPTelemetryEvent
+    let actionName: EDMPTelemetryAction
+    let userId: String
+    let providerId: String
+    let idfa: String?
+    let idfaType: String?
+    let payload: [String: String]
+
+    public init(
+        event: EDMPTelemetryEvent,
+        actionName: EDMPTelemetryAction,
+        userId: String,
+        providerId: String,
+        idfa: String?,
+        idfaType: String?,
+        payload: [String: String]
+    ) {
+        self.event = event
+        self.actionName = actionName
+        self.userId = userId
+        self.providerId = providerId
+        self.idfa = idfa
+        self.idfaType = idfaType
+        self.payload = payload
+    }
+}
+
+enum ResponseDecoder {
+    static func userState(_ data: Data) throws -> UserStateStruct {
+        let decoder = JSONDecoder()
+        let dateFormatter = DateFormatter()
+        dateFormatter.dateFormat = Config.Date.format
+        decoder.dateDecodingStrategy = .formatted(dateFormatter)
+        return try decoder.decode(UserStateStruct.self, from: data)
+    }
+
+    static func providerConfig(_ data: Data) throws -> ProviderConfigStruct {
+        return try JSONDecoder().decode(ProviderConfigStruct.self, from: data)
+    }
+
+    static func currentPageEventConfig(_ data: Data) throws -> CurrentPageEventConfigResponse {
+        return try JSONDecoder().decode(CurrentPageEventConfigResponse.self, from: data)
+    }
+
+    static func userAudiences(_ data: Data) throws -> UserAudiencesResponse {
+        return try JSONDecoder().decode(UserAudiencesResponse.self, from: data)
+    }
 }

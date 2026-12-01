@@ -20,13 +20,14 @@ public final class DMPWebViewConnector: NSObject, WKScriptMessageHandler {
 
     public init(_ controller: WKUserContentController, _ appName: String, _ appVersion: String) {
         super.init()
-        
+
         self.monitoring = Monitoring(label: appName)
 
-        controller.add(self, name: jsNameSendDataToDmpNativeSdk)
-        
+        controller.removeScriptMessageHandler(forName: jsNameSendDataToDmpNativeSdk)
+        controller.add(WeakScriptMessageHandler(self), name: jsNameSendDataToDmpNativeSdk)
+
         let sdkMetaData = SdkMetaDataStruct(
-            sdkName: "iOS DMP SPM WEB CONNECTOR SDK",
+            sdkName: SdkName.webConnector,
             sdkVer: monitoring?.getBuildNumber() ?? "Unknown version",
             appName: appName,
             appVer: appVersion
@@ -95,5 +96,17 @@ public final class DMPWebViewConnector: NSObject, WKScriptMessageHandler {
     
     public func getCustomAdTargeting() -> [String: String] {
         return ["dxseg": definitionIds, "dxu": userId, "permutive": userId]
+    }
+}
+
+final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: WKScriptMessageHandler?
+
+    init(_ target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
     }
 }

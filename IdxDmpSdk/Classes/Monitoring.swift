@@ -8,19 +8,68 @@ private enum ELogLevel: Int {
 }
 
 final class Monitoring {
+    private let stateLock = NSLock()
     private var currentLogLevel: ELogLevel = .None
     private var monitoringConfig: MonitoringConfigStruct?
-    private var logHistory: [String] = []
     private var userId: String?
-    private var label: String?
-    private var buildNumber: String = "2.5.1"
+    private let logHistory = LogHistory()
+    private let label: String?
+    private let upload: ([String]) throws -> Void
+    private let buildNumber: String = SdkVersion.current
     
-    init (label: String?) {
+    init (label: String?, upload: @escaping ([String]) throws -> Void = Monitoring.post) {
         self.label = label
+        self.upload = upload
+    }
+
+    static func post(_ entries: [String]) throws {
+        try Api.post(
+            url: Config.Api.monitoringUrl,
+            body: MonitoringRequestStruct(loggerLog: entries)
+        )
+    }
+
+    static func isInSample(_ config: MonitoringConfigStruct, dmpId: String?) -> Bool {
+        guard let dmpId = dmpId, !dmpId.isEmpty else {
+            return false
+        }
+
+        if let observedUserId = config.observedUserId, !observedUserId.isEmpty {
+            return observedUserId == dmpId
+        }
+
+        let sampling = config.sampling ?? 0
+        guard sampling >= 0 && sampling <= 100 else {
+            return false
+        }
+        if sampling == 0 {
+            return true
+        }
+
+        guard let bucket = sampleBucket(dmpId) else {
+            return false
+        }
+        return Double(bucket) <= sampling
+    }
+
+    static func sampleBucket(_ dmpId: String) -> Int? {
+        let hex = dmpId.replacingOccurrences(of: "-", with: "")
+        guard !hex.isEmpty else {
+            return nil
+        }
+
+        var bucket = 0
+        for character in hex {
+            guard let digit = character.hexDigitValue else {
+                return nil
+            }
+            bucket = (bucket * 16 + digit) % 100
+        }
+        return bucket
     }
     
-    private func getLogLevelByVerboseMode() -> ELogLevel {
-        switch monitoringConfig?.verboseMode {
+    private func getLogLevelByVerboseMode(_ monitoringConfig: MonitoringConfigStruct) -> ELogLevel {
+        switch monitoringConfig.verboseMode {
         case .ALL:
             return .All
         case .WARNINGS:
@@ -33,6 +82,8 @@ final class Monitoring {
     }
     
     private func setCurrentLevel (_ level: ELogLevel) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         if (currentLogLevel.rawValue < level.rawValue) {
             currentLogLevel = level
         }
@@ -40,10 +91,15 @@ final class Monitoring {
     
     private func printMessage(_ message: String, _ level: ELogLevel) {
         setCurrentLevel(level)
-        let formattedMessage = "[DMP monitoring, platform: iOS, version: \(buildNumber)" + (label != nil ? ", label: \(label!)" : "") + "]: \(message)"
+        record(message)
+    }
 
-        logHistory.append(formattedMessage)
-        NSLog(formattedMessage)
+    private func record(_ message: String) {
+        let labelPart = label.map { ", label: \($0)" } ?? ""
+        let formattedMessage = "[DMP monitoring, platform: iOS, version: \(buildNumber)\(labelPart)]: \(LogHistory.truncate(message))"
+
+        logHistory.add(formattedMessage)
+        NSLog("%@", formattedMessage)
     }
     
     func getBuildNumber () -> String {
@@ -51,10 +107,14 @@ final class Monitoring {
     }
     
     func setMonitoringConfig (_ monitoringConfig: MonitoringConfigStruct) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         self.monitoringConfig = monitoringConfig
     }
     
-    func setUserId (_ userId: String) {
+    func setUserId (_ userId: String?) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         self.userId = userId
     }
 
@@ -98,6 +158,12 @@ final class Monitoring {
             self.printMessage("Config data parse error", ELogLevel.Errors)
         case EDMPError.configExpressionError:
             self.printMessage("Config expression error", ELogLevel.Errors)
+        case EDMPError.currentPageEventsDataIsEmpty:
+            self.printMessage("Current page events data is empty", ELogLevel.Errors)
+        case EDMPError.currentPageEventsDataParseError:
+            self.printMessage("Current page events data parse error", ELogLevel.Errors)
+        case EDMPError.currentPageEventsDataExpressionError:
+            self.printMessage("Current page events data expression error", ELogLevel.Errors)
         case EDMPError.webViewDataAlwaysEmpty:
             self.printMessage("[DMPWebViewConnector error] Web view data always empty!", ELogLevel.Errors)
         default:
@@ -110,38 +176,27 @@ final class Monitoring {
             self.error(error)
         }
         
-        guard let monitoringConfig = self.monitoringConfig else {
+        stateLock.lock()
+        guard let monitoringConfig = self.monitoringConfig,
+              monitoringConfig.enabled,
+              Monitoring.isInSample(monitoringConfig, dmpId: self.userId),
+              getLogLevelByVerboseMode(monitoringConfig).rawValue <= currentLogLevel.rawValue else {
+            stateLock.unlock()
             return
         }
-        
-        if (!monitoringConfig.enabled) {
-            return
-        }
-        
-        if (
-            monitoringConfig.observedUserId != nil &&
-            !monitoringConfig.observedUserId!.isEmpty &&
-            monitoringConfig.observedUserId != userId
-        ) {
-            return
-        }
-        
-        if (getLogLevelByVerboseMode().rawValue > currentLogLevel.rawValue) {
-            return
-        }
+        currentLogLevel = .None
+        let entries = logHistory.drain()
+        stateLock.unlock()
 
-        let requestBody = MonitoringRequestStruct(
-            loggerLog: self.logHistory
-        )
-        
         do {
-            try Api.post(
-                url: Config.Api.monitoringUrl,
-                body: requestBody
-            )
-            self.logHistory = []
+            try upload(entries)
         } catch {
-            self.error(error)
+            logHistory.restore(entries)
+            record("Monitoring upload failed: \(error)")
         }
+    }
+    
+    func getLogHistory() -> [String] {
+        return logHistory.snapshot()
     }
 }

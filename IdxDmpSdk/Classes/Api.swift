@@ -1,6 +1,20 @@
 import Foundation
 
 final class Api {
+    static var session = makeSession()
+
+    static func makeSession() -> URLSession {
+        return URLSession(configuration: sessionConfiguration())
+    }
+
+    private static func sessionConfiguration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = Config.Api.requestTimeoutSec
+        configuration.timeoutIntervalForResource = Config.Api.resourceTimeoutSec
+        configuration.waitsForConnectivity = false
+        return configuration
+    }
+
     private static func makeRequest (
         requestUrl: String,
         method: String = "GET",
@@ -42,7 +56,7 @@ final class Api {
         retryCount: Int = 0,
         completionHandler: @escaping (Data?, Error?) -> Void
     ) {
-        URLSession.shared.dataTask(with: request) {(data, response, error) in
+        session.dataTask(with: request) {(data, response, error) in
             
             func handleResponse(_ error: EDMPError) {
                 if (retryCount > 0) {
@@ -98,6 +112,19 @@ final class Api {
             request.httpBody = try JSONEncoder().encode(body)
         }
         
+        sendRequest(request: request, retryCount: retryCount, completionHandler: completionHandler!)
+    }
+
+    static func put(
+        url: String,
+        pathParams: [String: String]? = nil,
+        body: Encodable,
+        retryCount: Int = 0,
+        completionHandler: ((Data?, Error?) -> Void)? = { _,_ in }
+    ) throws {
+        var request = try makeRequest(requestUrl: url, method: "PUT", pathParams: pathParams, queryItems: nil)
+        request.httpBody = try JSONEncoder().encode(body)
+
         sendRequest(request: request, retryCount: retryCount, completionHandler: completionHandler!)
     }
 }

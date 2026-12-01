@@ -40,8 +40,8 @@ public class Behaviour: NSObject, NSSecureCoding {
         let rawDurationOperator = coder.decodeObject(forKey: "durationOperator") as? String
 
         self.init(behaviourStruct: BehaviourStruct(
-            uuid: coder.decodeObject(forKey: "uuid") as! String,
-            code: coder.decodeObject(forKey: "code") as! String,
+            uuid: coder.decodeObject(forKey: "uuid") as? String ?? "",
+            code: coder.decodeObject(forKey: "code") as? String ?? "",
             ordinalNum: coder.decodeInteger(forKey: "ordinalNum"),
             behaviourType: (rawBehaviourType != nil) ? EBehaviourType(rawValue: rawBehaviourType!) : nil,
             frequencyOperator: (rawFrecuencyOperator != nil) ? EFrequencyOperator(rawValue: rawFrecuencyOperator!) : nil,
@@ -110,8 +110,8 @@ extension Definition {
     
     public var behaviourOperators: [EBehaviourOperator] {
         get {
-            return behaviourOperatorsRaw.map {val in
-                EBehaviourOperator(rawValue: val as! String)!
+            return behaviourOperatorsRaw.compactMap {val in
+                (val as? String).flatMap(EBehaviourOperator.init(rawValue:))
             }
         }
         set {
@@ -121,13 +121,13 @@ extension Definition {
         }
     }
     
-    public func setData(definitionStruct: DefinitionStruct) {
+    public func setData(definitionStruct: DefinitionStruct, uuid: UUID) {
         defId = definitionStruct.defId
-        revision = Int16(definitionStruct.revision)
+        revision = Int16(clamping: definitionStruct.revision ?? 0)
         type = definitionStruct.type ?? .STANDARD
         status = definitionStruct.status
         code = definitionStruct.code
-        uuid = UUID(uuidString: definitionStruct.uuid)!
+        self.uuid = uuid
         lastModifiedDate = definitionStruct.lastModifiedDate
         debugEnabled = definitionStruct.debugEnabled ?? false
 

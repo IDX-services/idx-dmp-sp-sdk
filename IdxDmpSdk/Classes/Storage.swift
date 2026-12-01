@@ -4,7 +4,15 @@ func getEventComputedId(eventStruct: EventStruct) -> String {
     return "\(eventStruct.defId)_\(eventStruct.behaviourCode)"
 }
 
+func timestampValues(_ timestamps: NSArray) -> [Int] {
+    return timestamps.compactMap { ($0 as? NSNumber)?.intValue }
+}
+
 final class Storage {
+    static func mergedTimestamps(stored: [Int], received: [Int]) -> [Int] {
+        return Array(Set(stored + received).sorted(by: >).prefix(Config.Constant.maxEventCount))
+    }
+
     private let dbConnector: DBConnector
     private let monitoring: Monitoring
 
@@ -22,8 +30,12 @@ final class Storage {
         dbConnector.runTransaction { context in
             do {
                 definitions.forEach { definitionStruct in
+                    guard let uuid = UUID(uuidString: definitionStruct.uuid) else {
+                        self.monitoring.warning("Definition \(definitionStruct.defId) skipped: uuid is not a UUID")
+                        return
+                    }
                     let definition = Definition(context: context)
-                    definition.setData(definitionStruct: definitionStruct)
+                    definition.setData(definitionStruct: definitionStruct, uuid: uuid)
                 }
 
                 try context.save()
@@ -141,32 +153,31 @@ final class Storage {
     }
     
     public func mergeEvents(newEvents: [EventStruct]) {
-        self.getEvents({ oldEvents in
-            self.dbConnector.runTransaction { context in
-                do {
-                    newEvents.forEach { eventStruct in
-                        if let currentOldEvent: Event = oldEvents.first(
-                            where: {$0.computedId == getEventComputedId(eventStruct: eventStruct)}
-                        ) {
-                            currentOldEvent.timestamps = currentOldEvent.timestamps
-                                .addingObjects(from: eventStruct.timestamps)
-                                .sorted {a, b in (a as! Int) > (b as! Int)} as NSArray
-                            let removeCount = currentOldEvent.timestamps.count - Config.Constant.maxEventCount
-                            if (removeCount > 0) {
-                                currentOldEvent.timestamps = currentOldEvent.timestamps.dropLast(removeCount) as NSArray
-                            }
-                        } else {
-                            let event = Event(context: context)
-                            event.setData(eventStruct: eventStruct)
-                        }
+        dbConnector.runTransaction { context in
+            do {
+                var storedById = Dictionary(
+                    try context.fetch(Event.fetchRequest()).map { ($0.computedId, $0) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                newEvents.forEach { eventStruct in
+                    let computedId = getEventComputedId(eventStruct: eventStruct)
+                    let oldEvent = storedById[computedId]
+                    let event = oldEvent ?? Event(context: context)
+                    if oldEvent == nil {
+                        event.setData(eventStruct: eventStruct)
                     }
-
-                    try context.save()
-                } catch {
-                    self.monitoring.error(EDMPError.mergeEventsFailed)
+                    event.timestamps = Storage.mergedTimestamps(
+                        stored: oldEvent.map { timestampValues($0.timestamps) } ?? [],
+                        received: eventStruct.timestamps
+                    ) as NSArray
+                    storedById[computedId] = event
                 }
+
+                try context.save()
+            } catch {
+                self.monitoring.error(EDMPError.mergeEventsFailed)
             }
-        })
+        }
     }
     
     public func removeStorageData() throws {
